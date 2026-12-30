@@ -66,19 +66,57 @@ confidential.
 ## Measure it
 
 ```sh
-uv run rag evaluate                             # search only
-uv run --extra evals rag evaluate --answers     # also answers and judges every question; costs money
+uv run rag evaluate                             # the dev questions, while you tune
+uv run rag evaluate --split test                # the numbers to report
+uv run --extra evals rag evaluate --answers     # also answers and judges each question; costs money
 ```
 
-The golden set, `evals/golden.jsonl`, holds 40 questions about the sample handbook: 16 paraphrased,
-16 with exact names or codes, and 8 the documents cannot answer. Each answerable question carries its
-correct answer and every known passage that supports it, so finding any one of them counts.
+The golden set, `evals/golden.jsonl`, holds 64 questions about the sample handbook.
 
-`rag evaluate` lists the questions search missed. It stops first if a golden passage is not in the
-index, because that means the documents or the golden set changed, not that search got worse.
+| Type | Questions | Checks |
+| --- | --- | --- |
+| `exact`, `paraphrase` | 32 | Simple lookups, in the documents' words or in other words |
+| `multi_hop` | 8 | Answers that need two facts, which both have to be found |
+| `ambiguous` | 6 | Vague questions whose answer depends on something |
+| `edge_case` | 8 | Typos, bare keywords, false assumptions, replaced rules, another language |
+| `unanswerable` | 10 | Questions the documents do not answer, where the pipeline must say so |
 
-The questions and answers were written and checked against the pages by Claude, not by a person who
-knows the subject. Once you index your own documents, write a new set from questions people really ask.
+**All 64 are drafts.** Claude wrote them from the pages, and none is a real user question. Someone who
+knows the subject has to approve each one, and every score report says how many are approved:
+
+```sh
+uv run rag golden review --by "Your name"       # shows each question, answer and source passage
+```
+
+An approval covers the row as it was. Editing the question, answer or passages makes it a draft again.
+
+**Keep `test` out of tuning.** `dev` is for trying things out. The two never share a passage, and
+missed `test` questions are counted but not listed. Reports show the version of the golden set, which
+changes with any question, answer, passage or split.
+
+**Add production failures.** "Report a wrong answer" on the web page saves the question and answer.
+
+```sh
+uv run rag golden reports                       # what people reported
+uv run rag golden add --report 3                # asks for the right answer and its passages
+```
+
+`golden add` without `--report` adds any other question. This repository is public, so remove names
+and other private details from a question before you commit it.
+
+**Compare every change.** `evals/baseline.json` holds the scores to beat, for each set of models.
+`rag evaluate --check` fails when one drops by more than 0.03 for search or 0.05 for answers. After a
+change you want to keep, or an edit to the golden set, run it with `--save-baseline` and commit the file.
+
+- `ci.yml` runs on every push without keys. It uses the stand-in embeddings, so it catches broken
+  chunking and search code but says nothing about real quality.
+- `scores.yml` runs the real models on `main` whenever the code, models, prompt or golden set change.
+  It needs `VOYAGE_API_KEY` and `ANTHROPIC_API_KEY` as repository secrets, and a baseline that you save
+  once with `rag evaluate --answers --save-baseline`. Without the keys it only shows a warning.
+
+`rag evaluate` stops first if a golden passage is not in the index, because then the documents or the
+golden set changed, not the search. Once you index your own documents, write a new set from questions
+people really ask.
 
 ## Test it
 
@@ -95,6 +133,7 @@ GitHub runs both, and builds the database image, on every push.
 - `POST /api/search` with `{"question": "..."}` returns the ranked chunks.
 - `POST /api/ask` with the same body streams events: one `sources`, then `text` and `citation`
   (each citation belongs to the text just before it), then `done` or `error`.
+- `POST /api/reports` with `{"question": "...", "answer": "...", "comment": "..."}` saves a wrong answer.
 
 There is no sign-in yet. Every request is served as `TENANT_ID` (default 1), and `rag serve` listens
 on this machine only. Replace `get_tenant_id` in `src/hybrid_rag/api.py` before exposing it.

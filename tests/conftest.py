@@ -26,7 +26,7 @@ def _pool():
 @pytest.fixture
 def pool(_pool):
     with _pool.connection() as conn:
-        conn.execute("TRUNCATE documents CASCADE")
+        conn.execute("TRUNCATE documents, reports CASCADE")
     return _pool
 
 

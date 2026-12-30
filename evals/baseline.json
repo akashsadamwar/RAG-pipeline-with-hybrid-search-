@@ -1,0 +1,25 @@
+{
+  "offline-hash, no reranker": {
+    "golden": "e64fb727",
+    "scores": {
+      "hybrid": {
+        "MRR": 0.2225,
+        "recall@20": 0.5741,
+        "recall@5": 0.3704,
+        "recall@50": 0.6667
+      },
+      "keyword": {
+        "MRR": 0.4047,
+        "recall@20": 0.6111,
+        "recall@5": 0.5,
+        "recall@50": 0.7222
+      },
+      "vector": {
+        "MRR": 0.1075,
+        "recall@20": 0.2037,
+        "recall@5": 0.1667,
+        "recall@50": 0.2963
+      }
+    }
+  }
+}

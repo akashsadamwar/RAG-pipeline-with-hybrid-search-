@@ -82,12 +82,14 @@ export function Ask({ examples }: { examples: string[] }) {
             autoComplete="off"
             autoFocus
           />
+          {/* The keys keep these two apart. As one element, Stop turns into the submit button during
+              its own click, and the browser then asks the question again. */}
           {busy ? (
-            <button type="button" onClick={() => request.current?.abort()}>
+            <button key="stop" type="button" onClick={() => request.current?.abort()}>
               Stop
             </button>
           ) : (
-            <button type="submit" disabled={!draft.trim()}>
+            <button key="ask" type="submit" disabled={!draft.trim()}>
               Ask
             </button>
           )}

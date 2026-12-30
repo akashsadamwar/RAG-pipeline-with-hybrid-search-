@@ -2,6 +2,8 @@ import Markdown from "react-markdown";
 
 import type { Conversation } from "@/lib/ask";
 
+import { Report } from "./report";
+
 const PROGRESS = {
   searching: "Searching the documents…",
   answering: "Reading the passages…",
@@ -50,6 +52,7 @@ export function Answer({
       <p role="status" className={state.status === "failed" ? "notice failed" : "notice"}>
         {waiting || state.notice}
       </p>
+      {state.status === "done" && <Report state={state} />}
     </section>
   );
 }

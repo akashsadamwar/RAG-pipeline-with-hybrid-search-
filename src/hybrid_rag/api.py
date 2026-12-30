@@ -8,8 +8,10 @@ from typing import Annotated
 import anthropic
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import StreamingResponse
+from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
+from . import reports
 from .answer import Answerer
 from .config import get_settings
 from .db import open_pool
@@ -23,6 +25,11 @@ class Question(BaseModel):
     question: Annotated[str, Field(min_length=1, max_length=2000)]
 
 
+class Report(Question):
+    answer: Annotated[str, Field(max_length=20_000)]
+    comment: Annotated[str, Field(max_length=2000)] = ""
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
@@ -30,6 +37,7 @@ async def lifespan(app: FastAPI):
     pool = open_pool(settings.database_url)
     key = settings.anthropic_api_key
     client = anthropic.Anthropic(api_key=key.get_secret_value() if key else None)
+    app.state.pool = pool
     app.state.tenant_id = settings.tenant_id
     app.state.searcher = Searcher(pool, embedder, reranker, settings)
     app.state.answerer = Answerer(client, settings)
@@ -38,6 +46,10 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Hybrid RAG", lifespan=lifespan)
+
+
+def get_pool(request: Request) -> ConnectionPool:
+    return request.app.state.pool
 
 
 def get_searcher(request: Request) -> Searcher:
@@ -53,6 +65,7 @@ def get_tenant_id(request: Request) -> int:
     return request.app.state.tenant_id
 
 
+PoolDep = Annotated[ConnectionPool, Depends(get_pool)]
 SearcherDep = Annotated[Searcher, Depends(get_searcher)]
 AnswererDep = Annotated[Answerer, Depends(get_answerer)]
 TenantDep = Annotated[int, Depends(get_tenant_id)]
@@ -86,6 +99,12 @@ def ask(
             yield _sse({"type": "error", "message": "The answer could not be completed."})
 
     return StreamingResponse(events(), media_type="text/event-stream")
+
+
+@app.post("/api/reports", status_code=201)
+def report(body: Report, pool: PoolDep, tenant_id: TenantDep) -> dict[str, int]:
+    """Keep a wrong answer, so that it can become a golden question."""
+    return {"id": reports.add(pool, tenant_id, body.question, body.answer, body.comment)}
 
 
 def _sse(event: dict) -> str:

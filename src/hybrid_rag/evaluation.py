@@ -1,89 +1,36 @@
 """Score retrieval and answers separately, so a wrong answer points at the step to fix."""
 
 import asyncio
+import json
 import os
-from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
 from statistics import mean
-from typing import Literal, Self
-
-from psycopg_pool import ConnectionPool
-from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .answer import NOT_FOUND, Answerer
 from .config import Settings
+from .golden import Case, plain, version
 from .search import Hit, Searcher
 
+# How far a score may fall below the baseline. With 54 answerable questions, one is worth 0.019.
+RETRIEVAL_TOLERANCE = 0.03
+ANSWER_TOLERANCE = 0.05  # the judge does not give exactly the same score twice
 
-class Passage(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    source: str = Field(min_length=1)
-    text: str = Field(min_length=1)  # copied from the page, enough to recognise the passage
-
-
-class Case(BaseModel):
-    """One golden question. `passages` lists every place that answers it, so finding any counts."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    question: str = Field(min_length=1)
-    kind: Literal["paraphrase", "exact", "unanswerable"]
-    answer: str = ""
-    passages: tuple[Passage, ...] = ()
-
-    @model_validator(mode="after")
-    def _complete(self) -> Self:
-        if (self.kind == "unanswerable") == bool(self.answer or self.passages):
-            raise ValueError("only answerable questions have an answer and passages")
-        if bool(self.answer) != bool(self.passages):
-            raise ValueError("an answerable question needs both an answer and a passage")
-        return self
+Scores = dict[str, dict[str, float]]
 
 
-def load(path: Path) -> list[Case]:
-    lines = path.read_text(encoding="utf-8").splitlines()
-    cases = [Case.model_validate_json(line) for line in lines if line.strip()]
-    repeated = [q for q, n in Counter(_plain(c.question) for c in cases).items() if n > 1]
-    if repeated:
-        raise ValueError(f"repeated questions: {repeated}")
-    return cases
-
-
-def _plain(text: str) -> str:
-    return " ".join(text.split()).lower()
-
-
-def missing_passages(pool: ConnectionPool, tenant_id: int, cases: list[Case]) -> list[str]:
-    """Golden passages that are not in the index.
-
-    No search could find these, so they would count against it when the golden set or the index is
-    what needs fixing.
-    """
-    missing = []
-    with pool.connection() as conn:
-        for case in cases:
-            for passage in case.passages:
-                rows = conn.execute(
-                    """
-                    SELECT c.content FROM chunks c JOIN documents d ON d.id = c.document_id
-                    WHERE d.tenant_id = %s AND d.source_uri = %s
-                    """,
-                    [tenant_id, passage.source],
-                ).fetchall()
-                if not any(_plain(passage.text) in _plain(r["content"]) for r in rows):
-                    missing.append(f"{case.question}\n    {passage.source}: {passage.text!r}")
-    return missing
-
-
-def first_match(case: Case, hits: list[Hit]) -> int | None:
-    """1-based position of the first chunk that holds one of the golden passages."""
-    for position, hit in enumerate(hits, start=1):
-        content = _plain(hit.content)
-        if any(p.source == hit.source_uri and _plain(p.text) in content for p in case.passages):
-            return position
-    return None
+def evidence_position(case: Case, hits: list[Hit]) -> int | None:
+    """How many chunks it takes, from the top, to have a passage for every fact in the answer."""
+    contents = [(hit.source_uri, plain(hit.content)) for hit in hits]
+    positions = []
+    for fact in case.evidence:
+        found = (
+            n
+            for n, (source, content) in enumerate(contents, start=1)
+            if any(p.source == source and plain(p.text) in content for p in fact)
+        )
+        positions.append(next(found, None))
+    return None if None in positions else max(positions)
 
 
 def recall(positions: Iterable[int | None], k: int) -> float:
@@ -94,51 +41,68 @@ def reciprocal_rank(positions: Iterable[int | None]) -> float:
     return mean(1 / p if p else 0.0 for p in positions)
 
 
-def retrieval_table(searcher: Searcher, cases: list[Case], settings: Settings) -> str:
-    answerable = [c for c in cases if c.kind != "unanswerable"]
-    tenant, wide, narrow = settings.tenant_id, settings.candidates, settings.top_k
-    found: dict[str, list[int | None]] = {}
-    for mode in ("vector", "keyword", "hybrid"):
-        lists = [searcher.candidates(c.question, tenant_id=tenant, mode=mode) for c in answerable]
-        found[mode] = [first_match(c, hits) for c, hits in zip(answerable, lists, strict=True)]
-    if searcher.has_reranker:
-        # `lists` still holds the hybrid candidates.
-        found["hybrid + rerank"] = [
-            first_match(c, searcher.rerank(c.question, hits))
-            for c, hits in zip(answerable, lists, strict=True)
-        ]
+def score_retrieval(
+    searcher: Searcher, cases: list[Case], settings: Settings
+) -> dict[str, dict[str, int | None]]:
+    """For each search setup, where each answerable question's evidence was complete."""
+    found: dict[str, dict[str, int | None]] = {}
+    for case in cases:
+        if case.type == "unanswerable":
+            continue
+        for mode in ("vector", "keyword", "hybrid"):
+            hits = searcher.candidates(case.question, tenant_id=settings.tenant_id, mode=mode)
+            found.setdefault(mode, {})[case.id] = evidence_position(case, hits)
+        if searcher.has_reranker:
+            best = searcher.rerank(case.question, hits)  # `hits` are the hybrid candidates
+            found.setdefault("hybrid + rerank", {})[case.id] = evidence_position(case, best)
+    return found
 
-    header = (
-        f"{'setup':<16}{'recall@5':>10}{f'recall@{narrow}':>11}{f'recall@{wide}':>11}{'MRR':>7}"
-    )
-    lines = [
-        f"{len(answerable)} answerable questions, embeddings: {searcher.embedding_model}",
-        header,
-    ]
-    for name, positions in found.items():
-        # The reranker returns only the top `narrow`, so it has no wider recall.
-        wide_recall = "-" if "rerank" in name else f"{recall(positions, wide):.2f}"
-        lines.append(
-            f"{name:<16}{recall(positions, 5):>10.2f}{recall(positions, narrow):>11.2f}"
-            f"{wide_recall:>11}{reciprocal_rank(positions):>7.2f}"
-        )
-    for kind in ("paraphrase", "exact"):
-        for name, positions in found.items():
-            subset = [p for c, p in zip(answerable, positions, strict=True) if c.kind == kind]
-            lines.append(f"  {kind:<11}{name:<16} recall@5 {recall(subset, 5):.2f}")
-    final = "hybrid + rerank" if searcher.has_reranker else "hybrid"
-    misses = [
-        c.question for c, p in zip(answerable, found[final], strict=True) if p is None or p > narrow
-    ]
+
+def retrieval_scores(found: dict[str, dict[str, int | None]], settings: Settings) -> Scores:
+    scores: Scores = {}
+    for setup, by_id in found.items():
+        positions = list(by_id.values())
+        scores[setup] = {
+            "recall@5": recall(positions, 5),
+            f"recall@{settings.top_k}": recall(positions, settings.top_k),
+            "MRR": reciprocal_rank(positions),
+        }
+        if "rerank" not in setup:  # the reranker keeps only the top_k
+            scores[setup][f"recall@{settings.candidates}"] = recall(positions, settings.candidates)
+    return scores
+
+
+def retrieval_report(
+    found: dict[str, dict[str, int | None]], cases: list[Case], settings: Settings
+) -> str:
+    final = list(found)[-1]
+    scores = retrieval_scores(found, settings)
+    columns = list(scores["hybrid"])
+    lines = [f"{'search':<18}" + "".join(f"{c:>11}" for c in columns)]
+    for setup, row in scores.items():
+        cells = (f"{row[c]:.2f}" if c in row else "-" for c in columns)
+        lines.append(f"{setup:<18}" + "".join(f"{cell:>11}" for cell in cells))
+
+    lines.append(f"By type, recall@5 with {final}:")
+    answerable = [c for c in cases if c.id in found[final]]
+    for kind in dict.fromkeys(c.type for c in answerable):
+        positions = [found[final][c.id] for c in answerable if c.type == kind]
+        lines.append(f"  {kind:<16}{recall(positions, 5):.2f}  ({len(positions)} questions)")
+
+    misses = [c for c in answerable if not recall([found[final][c.id]], settings.top_k)]
     if misses:
-        lines.append(f"Not in the top {narrow} with {final}:")
-        lines += [f"  - {question}" for question in misses]
+        lines.append(f"Evidence not all in the top {settings.top_k} with {final}:")
+        # Reading the misses is tuning, so only dev questions are shown.
+        lines += [f"  {c.id} {c.question}" for c in misses if c.split == "dev"]
+        hidden = sum(c.split == "test" for c in misses)
+        if hidden:
+            lines.append(f"  {hidden} test questions, hidden to keep them out of tuning")
     return "\n".join(lines)
 
 
-def answer_table(
+def score_answers(
     searcher: Searcher, answerer: Answerer, cases: list[Case], settings: Settings
-) -> str:
+) -> dict[str, float]:
     """Answer every question, then judge the answers with Ragas and Claude."""
     answered = []
     for case in cases:
@@ -148,24 +112,54 @@ def answer_table(
         cited = any(e["type"] == "citation" for e in events)
         answered.append((case, hits, text, cited))
 
-    declined = {id(a): NOT_FOUND in a[2] for a in answered}
-    known = [a for a in answered if a[0].kind != "unanswerable"]
-    unknown = [a for a in answered if a[0].kind == "unanswerable"]
+    known = [a for a in answered if a[0].type != "unanswerable"]
+    unknown = [a for a in answered if a[0].type == "unanswerable"]
     # Declining is scored on its own; there are no claims in it for Ragas to judge.
-    to_judge = [a for a in known if not declined[id(a)]]
+    to_judge = [a for a in known if NOT_FOUND not in a[2]]
     faithful, correct = asyncio.run(_judge(to_judge, settings))
-    rows = [
-        ("faithfulness", faithful),
-        ("factual correctness", correct),
-        ("has a citation", [a[3] for a in to_judge]),
-        ("declined when unanswerable", [declined[id(a)] for a in unknown]),
-        ("wrongly declined", [declined[id(a)] for a in known]),
-    ]
-    return "\n".join(
-        f"{name:<28}{mean(values):.2f}  ({len(values)} questions)"
-        for name, values in rows
-        if values
-    )
+    # Higher is better for all of them, which `regressions` relies on.
+    values = {
+        "faithfulness": faithful,
+        "factual correctness": correct,
+        "has a citation": [a[3] for a in to_judge],
+        "answered when answerable": [NOT_FOUND not in a[2] for a in known],
+        "declined when unanswerable": [NOT_FOUND in a[2] for a in unknown],
+    }
+    return {name: mean(v) for name, v in values.items() if v}
+
+
+def setup_name(searcher: Searcher, settings: Settings) -> str:
+    reranker = settings.rerank_model if searcher.has_reranker else "no reranker"
+    return f"{searcher.embedding_model}, {reranker}"
+
+
+def save_baseline(path: Path, setup: str, cases: list[Case], scores: Scores) -> None:
+    saved = json.loads(path.read_text()) if path.exists() else {}
+    rounded = {g: {n: round(v, 4) for n, v in row.items()} for g, row in scores.items()}
+    saved[setup] = {"golden": version(cases), "scores": rounded}
+    path.write_text(json.dumps(saved, indent=2, sort_keys=True) + "\n")
+
+
+def regressions(path: Path, setup: str, cases: list[Case], scores: Scores) -> list[str]:
+    """What got worse than the saved baseline, or why the two cannot be compared."""
+    baseline = json.loads(path.read_text()).get(setup) if path.exists() else None
+    if baseline is None:
+        return [f"no baseline is saved for {setup}"]
+    if baseline["golden"] != version(cases):
+        return [f"the baseline is for golden set {baseline['golden']}, not {version(cases)}"]
+    worse = []
+    for group, row in scores.items():
+        tolerance = ANSWER_TOLERANCE if group == "answers" else RETRIEVAL_TOLERANCE
+        before = baseline["scores"].get(group)
+        if before is None:
+            worse.append(f"the baseline has no scores for {group}")
+            continue
+        for name, value in before.items():
+            if name not in row:
+                worse.append(f"{group} {name} was not measured")
+            elif row[name] < value - tolerance:
+                worse.append(f"{group} {name} fell from {value:.2f} to {row[name]:.2f}")
+    return worse
 
 
 async def _judge(answered: list, settings: Settings) -> tuple[list[float], list[float]]:

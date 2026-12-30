@@ -6,7 +6,7 @@ import pytest
 from anthropic import Anthropic, DefaultHttpxClient
 from fastapi.testclient import TestClient
 
-from hybrid_rag import api
+from hybrid_rag import api, reports
 from hybrid_rag.answer import NOT_FOUND, Answerer
 from hybrid_rag.search import Hit
 
@@ -134,10 +134,11 @@ def test_no_hits_means_no_claude_call(claude):
 
 
 @pytest.fixture
-def web(claude, searcher):
+def web(claude, searcher, pool):
     api.app.dependency_overrides = {
         api.get_searcher: lambda: type("S", (), {"search": lambda self, q, tenant_id: [HIT]})(),
         api.get_answerer: lambda: claude.answerer,
+        api.get_pool: lambda: pool,
         api.get_tenant_id: lambda: 1,
     }
     yield TestClient(api.app)  # not entered, so startup does not run
@@ -167,3 +168,11 @@ def test_api_reports_a_claude_failure_in_the_stream(web, claude):
 @pytest.mark.parametrize("question", ["", "x" * 2001])
 def test_api_rejects_bad_questions(web, question):
     assert web.post("/api/ask", json={"question": question}).status_code == 422
+
+
+def test_api_keeps_reported_answers_per_tenant(web, pool):
+    body = {"question": "How long?", "answer": "Five days.", "comment": "It is ten."}
+    assert web.post("/api/reports", json=body).status_code == 201
+    (saved,) = reports.unused(pool, 1)
+    assert {k: saved[k] for k in body} == body
+    assert reports.unused(pool, 2) == []

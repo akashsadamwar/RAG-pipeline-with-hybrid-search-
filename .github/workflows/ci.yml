@@ -13,6 +13,7 @@ jobs:
     timeout-minutes: 20
     env:
       TEST_DATABASE_URL: postgresql://rag:rag@localhost:5432/rag_test
+      PROVIDER: offline
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -22,6 +23,12 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest -q
+      # Score the whole sample index without keys. This catches changes to chunking, keyword search
+      # and ranking code; scores.yml covers the real embeddings, prompt and models.
+      - run: ./scripts/fetch_sample_docs.sh
+      - run: uv run rag init-db
+      - run: uv run rag ingest data/handbook/content/handbook --base-url https://handbook.gitlab.com/handbook
+      - run: uv run rag evaluate --check
 
   web:
     runs-on: ubuntu-latest

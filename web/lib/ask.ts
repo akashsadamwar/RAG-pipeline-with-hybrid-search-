@@ -77,6 +77,11 @@ function noticeFor(stopReason: string): string {
   return "";
 }
 
+/** The answer as people read it, without the links behind its citation numbers. */
+export function plainAnswer(state: Conversation): string {
+  return state.answer.replace(/\[(\d+)\]\(#source-\d+\)/g, "[$1]");
+}
+
 /** Reads server-sent events, which may be split anywhere across network chunks. */
 export async function* readEvents(
   body: ReadableStream<Uint8Array<ArrayBuffer>>,

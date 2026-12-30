@@ -1,0 +1,53 @@
+name: Real scores
+
+# Answers and judges the whole golden set with Voyage and Claude, which costs money, so it only runs
+# when something that can change the scores does.
+on:
+  push:
+    branches: [main]
+    paths:
+      - src/hybrid_rag/**
+      - evals/**
+      - db/**
+      - docker-compose.yml
+      - scripts/fetch_sample_docs.sh
+      - uv.lock
+      - .github/workflows/scores.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scores
+  cancel-in-progress: true
+
+jobs:
+  scores:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      VOYAGE_API_KEY: ${{ secrets.VOYAGE_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - name: Look for the API keys
+        id: keys
+        run: |
+          if [ -n "$VOYAGE_API_KEY" ] && [ -n "$ANTHROPIC_API_KEY" ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Not scored. Add VOYAGE_API_KEY and ANTHROPIC_API_KEY as repository secrets."
+          fi
+      - uses: actions/checkout@v7
+        if: steps.keys.outputs.found
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.keys.outputs.found
+      - name: Score search and answers against the baseline
+        if: steps.keys.outputs.found
+        run: |
+          docker compose up -d --build --wait
+          uv sync --locked --extra evals
+          ./scripts/fetch_sample_docs.sh
+          uv run rag init-db
+          uv run rag ingest data/handbook/content/handbook --base-url https://handbook.gitlab.com/handbook
+          uv run rag evaluate --answers --check
