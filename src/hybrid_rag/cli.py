@@ -95,7 +95,7 @@ def ask(question: str) -> None:
 
 @app.command()
 def evaluate(
-    questions: Path = Path("evals/questions.jsonl"),
+    questions: Path = Path("evals/golden.jsonl"),
     answers: Annotated[
         bool, typer.Option(help="Also answer every question and score it with Ragas. Costs money.")
     ] = False,
@@ -105,6 +105,13 @@ def evaluate(
 
     settings = get_settings()
     cases = evaluation.load(questions)
+    with open_pool(settings.database_url) as pool:
+        missing = evaluation.missing_passages(pool, settings.tenant_id, cases)
+    if missing:
+        typer.echo("Not in the index, so scores would be wrong:", err=True)
+        for line in missing:
+            typer.echo(f"  - {line}", err=True)
+        raise typer.Exit(1)
     searcher = _searcher()
     typer.echo(evaluation.retrieval_table(searcher, cases, settings))
     if answers:

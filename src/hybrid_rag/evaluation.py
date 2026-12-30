@@ -1,41 +1,87 @@
 """Score retrieval and answers separately, so a wrong answer points at the step to fix."""
 
 import asyncio
-import json
 import os
+from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass
 from pathlib import Path
 from statistics import mean
-from typing import Literal
+from typing import Literal, Self
+
+from psycopg_pool import ConnectionPool
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .answer import NOT_FOUND, Answerer
 from .config import Settings
 from .search import Hit, Searcher
 
 
-@dataclass(frozen=True)
-class Case:
-    question: str
+class Passage(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    source: str = Field(min_length=1)
+    text: str = Field(min_length=1)  # copied from the page, enough to recognise the passage
+
+
+class Case(BaseModel):
+    """One golden question. `passages` lists every place that answers it, so finding any counts."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    question: str = Field(min_length=1)
     kind: Literal["paraphrase", "exact", "unanswerable"]
-    evidence: str = ""  # words from the passage that answers it
-    source: str = ""  # the page it is on
-    reference: str = ""  # a correct answer
+    answer: str = ""
+    passages: tuple[Passage, ...] = ()
+
+    @model_validator(mode="after")
+    def _complete(self) -> Self:
+        if (self.kind == "unanswerable") == bool(self.answer or self.passages):
+            raise ValueError("only answerable questions have an answer and passages")
+        if bool(self.answer) != bool(self.passages):
+            raise ValueError("an answerable question needs both an answer and a passage")
+        return self
 
 
 def load(path: Path) -> list[Case]:
-    return [Case(**json.loads(line)) for line in path.read_text().splitlines() if line.strip()]
+    lines = path.read_text(encoding="utf-8").splitlines()
+    cases = [Case.model_validate_json(line) for line in lines if line.strip()]
+    repeated = [q for q, n in Counter(_plain(c.question) for c in cases).items() if n > 1]
+    if repeated:
+        raise ValueError(f"repeated questions: {repeated}")
+    return cases
 
 
 def _plain(text: str) -> str:
     return " ".join(text.split()).lower()
 
 
+def missing_passages(pool: ConnectionPool, tenant_id: int, cases: list[Case]) -> list[str]:
+    """Golden passages that are not in the index.
+
+    No search could find these, so they would count against it when the golden set or the index is
+    what needs fixing.
+    """
+    missing = []
+    with pool.connection() as conn:
+        for case in cases:
+            for passage in case.passages:
+                rows = conn.execute(
+                    """
+                    SELECT c.content FROM chunks c JOIN documents d ON d.id = c.document_id
+                    WHERE d.tenant_id = %s AND d.source_uri = %s
+                    """,
+                    [tenant_id, passage.source],
+                ).fetchall()
+                if not any(_plain(passage.text) in _plain(r["content"]) for r in rows):
+                    missing.append(f"{case.question}\n    {passage.source}: {passage.text!r}")
+    return missing
+
+
 def first_match(case: Case, hits: list[Hit]) -> int | None:
-    """1-based position of the first chunk that holds the evidence."""
-    evidence = _plain(case.evidence)
+    """1-based position of the first chunk that holds one of the golden passages."""
     for position, hit in enumerate(hits, start=1):
-        if hit.source_uri == case.source and evidence in _plain(hit.content):
+        content = _plain(hit.content)
+        if any(p.source == hit.source_uri and _plain(p.text) in content for p in case.passages):
             return position
     return None
 
@@ -80,6 +126,13 @@ def retrieval_table(searcher: Searcher, cases: list[Case], settings: Settings) -
         for name, positions in found.items():
             subset = [p for c, p in zip(answerable, positions, strict=True) if c.kind == kind]
             lines.append(f"  {kind:<11}{name:<16} recall@5 {recall(subset, 5):.2f}")
+    final = "hybrid + rerank" if searcher.has_reranker else "hybrid"
+    misses = [
+        c.question for c, p in zip(answerable, found[final], strict=True) if p is None or p > narrow
+    ]
+    if misses:
+        lines.append(f"Not in the top {narrow} with {final}:")
+        lines += [f"  - {question}" for question in misses]
     return "\n".join(lines)
 
 
@@ -147,9 +200,6 @@ async def _judge(answered: list, settings: Settings) -> tuple[list[float], list[
         )
     )
     correct = await asyncio.gather(
-        *(
-            score(correctness, response=text, reference=case.reference)
-            for case, _, text, _ in answered
-        )
+        *(score(correctness, response=text, reference=case.answer) for case, _, text, _ in answered)
     )
     return faithful, correct
