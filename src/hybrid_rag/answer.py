@@ -69,19 +69,24 @@ class Answerer:
                 }
             ],
         ) as stream:
+            citations: list[Event] = []
             for event in stream:
-                if event.type != "content_block_delta":
-                    continue
-                if event.delta.type == "text_delta":
+                if event.type == "content_block_delta" and event.delta.type == "text_delta":
                     yield {"type": "text", "text": event.delta.text}
-                elif event.delta.type == "citations_delta":
+                elif event.type == "content_block_delta" and event.delta.type == "citations_delta":
                     citation = event.delta.citation
                     if citation.type == "search_result_location":
-                        yield {
-                            "type": "citation",
-                            "chunk_id": hits[citation.search_result_index].id,
-                            "source_uri": citation.source,
-                            "title": citation.title,
-                            "quote": citation.cited_text,
-                        }
+                        citations.append(
+                            {
+                                "type": "citation",
+                                "chunk_id": hits[citation.search_result_index].id,
+                                "source_uri": citation.source,
+                                "title": citation.title,
+                                "quote": citation.cited_text,
+                            }
+                        )
+                elif event.type == "content_block_stop":
+                    # Held until the text they support is complete, whatever order they came in.
+                    yield from citations
+                    citations = []
             yield {"type": "done", "stop_reason": stream.get_final_message().stop_reason}

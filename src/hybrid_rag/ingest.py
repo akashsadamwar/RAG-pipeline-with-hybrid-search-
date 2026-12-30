@@ -1,6 +1,7 @@
 import hashlib
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from itertools import islice
 from pathlib import Path
 
 from pgvector import HalfVector
@@ -11,6 +12,9 @@ from .providers import Embedder
 
 # Raise this when parsing or chunking changes, so unchanged files are indexed again.
 PIPELINE_VERSION = 1
+
+# Small files share an embedding request, because one request per file is slow and hits rate limits.
+EMBED_TOGETHER = 128
 
 
 @dataclass
@@ -57,6 +61,18 @@ def ingest_folder(
         )
         known = {r["source_uri"]: r["content_hash"] for r in rows}
 
+    pending: list[tuple[str, str, ParsedDocument]] = []
+
+    def flush() -> None:
+        vectors = iter(
+            embedder.embed_documents([c.search_text for *_, doc in pending for c in doc.chunks])
+        )
+        for uri, digest, document in pending:
+            own = list(islice(vectors, len(document.chunks)))
+            _replace(pool, tenant_id, uri, digest, document, own, embedder.model)
+            report.indexed += 1
+        pending.clear()
+
     seen = set()
     for path in find_files(root):
         uri = source_uri(path, root, base_url)
@@ -71,9 +87,10 @@ def ingest_folder(
         except Exception as error:  # one unreadable file must not stop the rest
             report.failed.append((path, f"{type(error).__name__}: {error}"))
             continue
-        vectors = embedder.embed_documents([c.search_text for c in document.chunks])
-        _replace(pool, tenant_id, uri, digest, document, vectors, embedder.model)
-        report.indexed += 1
+        pending.append((uri, digest, document))
+        if sum(len(doc.chunks) for *_, doc in pending) >= EMBED_TOGETHER:
+            flush()
+    flush()
 
     if prune:
         with pool.connection() as conn:

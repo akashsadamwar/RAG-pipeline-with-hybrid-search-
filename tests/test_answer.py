@@ -109,6 +109,14 @@ def test_text_then_citation_then_done(claude):
     ]
 
 
+def test_a_citation_that_arrives_early_still_follows_its_text(claude):
+    blocks = sse().split("\n\n")
+    blocks[2], blocks[3] = blocks[3], blocks[2]
+    claude.response = (200, "\n\n".join(blocks))
+    events = list(claude.answerer.stream("How long?", [HIT]))
+    assert [e["type"] for e in events] == ["text", "citation", "done"]
+
+
 def test_chunks_are_sent_as_citable_search_results(claude):
     list(claude.answerer.stream("How long?", [HIT]))
     (request,) = claude.requests

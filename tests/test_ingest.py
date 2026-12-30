@@ -77,3 +77,20 @@ def test_failed_write_keeps_the_old_version(ingest, pool, tmp_path, monkeypatch)
 def test_source_links(file, expected):
     assert source_uri(Path("root") / file, Path("root"), "https://x.com/docs/") == expected
     assert source_uri(Path("root") / file, Path("root"), None) == file
+
+
+def test_small_files_share_requests_and_keep_their_own_vectors(pool, embedder, tmp_path):
+    for i in range(300):
+        (tmp_path / f"{i}.md").write_text(f"# Page {i}\n\nThis page is about subject{i}.")
+    requests = []
+    embed = embedder.embed_documents
+    embedder.embed_documents = lambda texts: requests.append(len(texts)) or embed(texts)
+    ingest_folder(pool, embedder, tmp_path, tenant_id=1, max_chars=2000)
+
+    assert requests == [128, 128, 44]
+    with pool.connection() as conn:
+        rows = conn.execute("SELECT heading_path, content, embedding FROM chunks").fetchall()
+    assert len(rows) == 300
+    for row in rows:
+        expected = embedder.embed_query(f"{row['heading_path']}\n{row['content']}")
+        assert row["embedding"].to_list() == pytest.approx(expected, abs=1e-3)
