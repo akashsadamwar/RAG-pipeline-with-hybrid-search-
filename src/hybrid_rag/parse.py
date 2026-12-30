@@ -2,12 +2,17 @@
 
 import os
 import re
+import sys
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
 
 os.environ.setdefault("DO_NOT_TRACK", "true")
 os.environ.setdefault("UNSTRUCTURED_DISABLE_NOTICE", "1")
+if sys.platform == "win32":
+    # In Git Bash, importing python-magic loads Git's own libmagic and never returns. Unstructured
+    # works without it and goes by the file extension, the only thing we need.
+    sys.modules["magic"] = None
 
 from unstructured.chunking.title import chunk_by_title  # noqa: E402
 from unstructured.documents.elements import Element, Table, Title  # noqa: E402

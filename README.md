@@ -42,6 +42,11 @@ npm run dev                       # http://127.0.0.1:3000
 
 Set `RAG_API_URL` if the API runs somewhere else.
 
+On Windows, use PowerShell, and run `fetch_sample_docs.sh` in Git Bash.
+
+If port 5432 is taken, change it in `.env`, in both `DB_PORT` and `DATABASE_URL`, before
+`docker compose up`. For the tests, also set `TEST_DATABASE_URL`.
+
 Voyage limits accounts without a payment method much more tightly. If indexing stops with a rate
 limit error, [add one](https://docs.voyageai.com/docs/rate-limits); the free tokens still apply. Files
 already indexed are skipped when you run it again.

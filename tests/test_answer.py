@@ -7,7 +7,8 @@ from anthropic import Anthropic, DefaultHttpxClient
 from fastapi.testclient import TestClient
 
 from hybrid_rag import api, reports
-from hybrid_rag.answer import NOT_FOUND, Answerer
+from hybrid_rag.answer import NOT_FOUND, Answerer, MissingKeyError
+from hybrid_rag.config import Settings
 from hybrid_rag.search import Hit
 
 try:
@@ -176,3 +177,36 @@ def test_api_keeps_reported_answers_per_tenant(web, pool):
     (saved,) = reports.unused(pool, 1)
     assert {k: saved[k] for k in body} == body
     assert reports.unused(pool, 2) == []
+
+
+def test_a_missing_claude_key_is_explained(web, settings, monkeypatch, tmp_path):
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))  # no saved sign-in either
+    keyless = Answerer(Anthropic(), settings)
+    with pytest.raises(MissingKeyError, match="ANTHROPIC_API_KEY"):
+        list(keyless.stream("How long?", [HIT]))
+
+    api.app.dependency_overrides[api.get_answerer] = lambda: keyless
+    events = events_of(web.post("/api/ask", json={"question": "How long?"}))
+    assert [e["type"] for e in events] == ["sources", "error"]
+    assert "ANTHROPIC_API_KEY" in events[1]["message"]
+
+
+def test_an_unexpected_failure_still_ends_the_stream_with_an_error(web):
+    class Broken:
+        def stream(self, question, hits):
+            raise ValueError("secret detail")
+
+    api.app.dependency_overrides[api.get_answerer] = Broken
+    response = web.post("/api/ask", json={"question": "How long?"})
+    assert [e["type"] for e in events_of(response)] == ["sources", "error"]
+    assert "secret detail" not in response.text
+
+
+def test_an_empty_key_counts_as_missing(tmp_path, monkeypatch):
+    for name in ("VOYAGE_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    (tmp_path / ".env").write_text("VOYAGE_API_KEY=\nANTHROPIC_API_KEY=\n")
+    empty = Settings(_env_file=tmp_path / ".env")
+    assert empty.voyage_api_key is None and empty.anthropic_api_key is None

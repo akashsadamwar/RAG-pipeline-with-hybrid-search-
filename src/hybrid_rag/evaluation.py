@@ -137,7 +137,7 @@ def save_baseline(path: Path, setup: str, cases: list[Case], scores: Scores) -> 
     saved = json.loads(path.read_text()) if path.exists() else {}
     rounded = {g: {n: round(v, 4) for n, v in row.items()} for g, row in scores.items()}
     saved[setup] = {"golden": version(cases), "scores": rounded}
-    path.write_text(json.dumps(saved, indent=2, sort_keys=True) + "\n")
+    path.write_text(json.dumps(saved, indent=2, sort_keys=True) + "\n", newline="\n")
 
 
 def regressions(path: Path, setup: str, cases: list[Case], scores: Scores) -> list[str]:

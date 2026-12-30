@@ -12,7 +12,7 @@ from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
 from . import reports
-from .answer import Answerer
+from .answer import Answerer, MissingKeyError
 from .config import get_settings
 from .db import open_pool
 from .providers import make_providers
@@ -93,8 +93,11 @@ def ask(
         try:
             for event in answerer.stream(body.question, hits):
                 yield _sse(event)
-        except anthropic.AnthropicError:
-            # Headers are already sent, so the failure has to travel in the stream.
+        # Headers are already sent, so any failure has to travel in the stream.
+        except MissingKeyError as error:
+            log.error("answering failed: %s", error)
+            yield _sse({"type": "error", "message": f"No Claude API key. {error}"})
+        except Exception:
             log.exception("answering failed")
             yield _sse({"type": "error", "message": "The answer could not be completed."})
 

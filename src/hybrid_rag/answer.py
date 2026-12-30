@@ -24,6 +24,10 @@ Then, if something closely related is there, mention it in one sentence.
 Event = dict[str, Any]
 
 
+class MissingKeyError(RuntimeError):
+    """There is no way to sign in to the Claude API."""
+
+
 def search_result_block(hit: Hit) -> dict[str, Any]:
     # Claude cites whole text blocks, so one block per paragraph gives tighter quotes.
     paragraphs = [p for p in hit.content.split("\n\n") if p.strip()]
@@ -46,6 +50,15 @@ class Answerer:
 
         A citation applies to the text that came just before it.
         """
+        try:
+            yield from self._stream(question, hits)
+        except TypeError as error:
+            # What the client raises, only once it sends a request, when it has no credentials.
+            if "authentication method" not in str(error):
+                raise
+            raise MissingKeyError("Set ANTHROPIC_API_KEY in .env, then restart.") from error
+
+    def _stream(self, question: str, hits: list[Hit]) -> Iterator[Event]:
         if not hits:
             yield {"type": "text", "text": NOT_FOUND}
             yield {"type": "done", "stop_reason": "no_results"}

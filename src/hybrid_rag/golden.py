@@ -78,7 +78,7 @@ def load(path: Path) -> list[Case]:
 def save(path: Path, cases: list[Case]) -> None:
     _check(cases)
     rows = [json.dumps(c.model_dump(mode="json"), ensure_ascii=False) for c in cases]
-    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    path.write_text("\n".join(rows) + "\n", encoding="utf-8", newline="\n")
 
 
 def _check(cases: list[Case]) -> None:

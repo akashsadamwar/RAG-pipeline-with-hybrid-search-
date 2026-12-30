@@ -8,7 +8,11 @@ EMBEDDING_DIM = 1024  # fixed by the halfvec(1024) column in schema.sql
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_ignore_empty=True,  # `VOYAGE_API_KEY=`, as in .env.example, means no key
+        extra="ignore",
+    )
 
     database_url: str = "postgresql://rag:rag@localhost:5432/rag"
     provider: Literal["voyage", "offline"] = "voyage"
