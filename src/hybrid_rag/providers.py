@@ -7,7 +7,7 @@ from typing import Protocol
 
 import voyageai
 
-from .config import EMBEDDING_DIM, Settings
+from .config import EMBEDDING_DIM, MissingKeyError, Settings
 
 EMBED_BATCH = 128
 
@@ -77,7 +77,7 @@ def make_providers(settings: Settings) -> tuple[Embedder, Reranker | None]:
     if settings.provider == "offline":
         return OfflineEmbedder(), None
     if settings.voyage_api_key is None:
-        raise RuntimeError("Set VOYAGE_API_KEY, or PROVIDER=offline to try it without keys.")
+        raise MissingKeyError("Set VOYAGE_API_KEY, or PROVIDER=offline to try it without keys.")
     client = voyageai.Client(
         api_key=settings.voyage_api_key.get_secret_value(), max_retries=5, timeout=60
     )

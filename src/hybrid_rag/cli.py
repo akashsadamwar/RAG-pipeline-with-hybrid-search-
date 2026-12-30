@@ -4,16 +4,29 @@ from typing import Annotated, Literal, NoReturn, get_args
 
 import anthropic
 import typer
+import typer.core
 
 from . import golden, reports
 from .answer import Answerer
-from .config import get_settings
+from .config import MissingKeyError, get_settings
 from .db import init_schema, open_pool
 from .ingest import ingest_folder
 from .providers import make_providers
 from .search import Searcher
 
-app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False)
+
+class _Commands(typer.core.TyperGroup):
+    def invoke(self, ctx: typer.Context) -> object:
+        try:
+            return super().invoke(ctx)
+        except MissingKeyError as error:
+            typer.echo(error, err=True)
+            raise typer.Exit(1) from None
+
+
+app = typer.Typer(
+    cls=_Commands, no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False
+)
 golden_app = typer.Typer(no_args_is_help=True, help="Review and extend the golden set.")
 app.add_typer(golden_app, name="golden")
 

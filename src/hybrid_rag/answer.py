@@ -5,7 +5,7 @@ from typing import Any
 
 import anthropic
 
-from .config import Settings
+from .config import MissingKeyError, Settings
 from .search import Hit
 
 NOT_FOUND = "I couldn't find that in the documents."
@@ -22,10 +22,6 @@ Then, if something closely related is there, mention it in one sentence.
 - Lead with the answer. Keep it short, and use a list only for steps or several items."""
 
 Event = dict[str, Any]
-
-
-class MissingKeyError(RuntimeError):
-    """There is no way to sign in to the Claude API."""
 
 
 def search_result_block(hit: Hit) -> dict[str, Any]:
@@ -56,7 +52,7 @@ class Answerer:
             # What the client raises, only once it sends a request, when it has no credentials.
             if "authentication method" not in str(error):
                 raise
-            raise MissingKeyError("Set ANTHROPIC_API_KEY in .env, then restart.") from error
+            raise MissingKeyError("Set ANTHROPIC_API_KEY in .env.") from error
 
     def _stream(self, question: str, hits: list[Hit]) -> Iterator[Event]:
         if not hits:

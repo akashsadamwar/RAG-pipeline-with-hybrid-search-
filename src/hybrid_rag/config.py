@@ -7,6 +7,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 EMBEDDING_DIM = 1024  # fixed by the halfvec(1024) column in schema.sql
 
 
+class MissingKeyError(RuntimeError):
+    """An API key is needed and there is none. The message says what to set."""
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",

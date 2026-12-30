@@ -7,8 +7,8 @@ from anthropic import Anthropic, DefaultHttpxClient
 from fastapi.testclient import TestClient
 
 from hybrid_rag import api, reports
-from hybrid_rag.answer import NOT_FOUND, Answerer, MissingKeyError
-from hybrid_rag.config import Settings
+from hybrid_rag.answer import NOT_FOUND, Answerer
+from hybrid_rag.config import MissingKeyError, Settings
 from hybrid_rag.search import Hit
 
 try:

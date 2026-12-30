@@ -124,3 +124,11 @@ def test_a_reported_answer_becomes_a_draft_row(run, pool, embedder, tmp_path):
     new = load(path)[1]
     assert (new.question, new.origin) == ("How long do refunds take?", "production_failure")
     assert not new.approved and reports.unused(pool, 1) == []
+
+
+def test_a_missing_key_is_one_line_not_a_traceback(monkeypatch, settings):
+    voyage = settings.model_copy(update={"provider": "voyage", "voyage_api_key": None})
+    monkeypatch.setattr(cli, "get_settings", lambda: voyage)
+    result = CliRunner().invoke(cli.app, ["search", "leave"])
+    assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
+    assert result.stderr.startswith("Set VOYAGE_API_KEY") and result.stderr.count("\n") == 1

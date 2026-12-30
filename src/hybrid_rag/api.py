@@ -12,8 +12,8 @@ from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
 from . import reports
-from .answer import Answerer, MissingKeyError
-from .config import get_settings
+from .answer import Answerer
+from .config import MissingKeyError, get_settings
 from .db import open_pool
 from .providers import make_providers
 from .search import Hit, Searcher
@@ -96,7 +96,7 @@ def ask(
         # Headers are already sent, so any failure has to travel in the stream.
         except MissingKeyError as error:
             log.error("answering failed: %s", error)
-            yield _sse({"type": "error", "message": f"No Claude API key. {error}"})
+            yield _sse({"type": "error", "message": f"No Claude API key. {error} Then restart."})
         except Exception:
             log.exception("answering failed")
             yield _sse({"type": "error", "message": "The answer could not be completed."})
