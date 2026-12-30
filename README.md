@@ -11,8 +11,9 @@ Answers questions over a company's internal documents and cites the source of ea
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph Indexing
+        direction LR
         D[Documents] --> P[Parse and split<br>at headings] --> E[Embed<br>voyage-4]
     end
     E --> DB[(Postgres<br>pgvector + BM25)]
@@ -213,26 +214,6 @@ uv run --extra evals rag evaluate --answers     # also answers and judges each q
 
 The golden set, [`evals/golden.jsonl`](evals/golden.jsonl), holds 64 questions about the sample handbook.
 
-```mermaid
-pie showData
-    title Questions by type
-    "Simple lookups" : 32
-    "Unanswerable" : 10
-    "Multi-hop" : 8
-    "Edge cases" : 8
-    "Ambiguous" : 6
-```
-
-**All 64 are drafts.** Claude wrote them from the pages, and none is a real user question. Someone who
-knows the subject has to approve each one, and every score report says how many are approved:
-
-```sh
-uv run rag golden review --by "Your name"       # shows each question, answer and source passage
-```
-
-<details>
-<summary><b>What each type checks</b></summary>
-
 | Type | Questions | Checks |
 | --- | --- | --- |
 | `exact`, `paraphrase` | 32 | Simple lookups, in the documents' words or in other words |
@@ -241,7 +222,12 @@ uv run rag golden review --by "Your name"       # shows each question, answer an
 | `edge_case` | 8 | Typos, bare keywords, false assumptions, replaced rules, another language |
 | `unanswerable` | 10 | Questions the documents do not answer, where the pipeline must say so |
 
-</details>
+**All 64 are drafts.** Claude wrote them from the pages, and none is a real user question. Someone who
+knows the subject has to approve each one, and every score report says how many are approved:
+
+```sh
+uv run rag golden review --by "Your name"       # shows each question, answer and source passage
+```
 
 <details>
 <summary><b>How approval works</b></summary>
@@ -253,9 +239,9 @@ An approval covers the row as it was. Editing the question, answer or passages m
 <details>
 <summary><b>Keeping tuning and reporting apart</b></summary>
 
-`dev` is for trying things out, and `test` is for the numbers you report. The two never share a passage, and
-missed `test` questions are counted but not listed. Reports show the version of the golden set, which
-changes with any question, answer, passage or split.
+`dev` is for trying things out, and `test` is for the numbers you report. The two never
+share a passage, and missed `test` questions are counted but not listed. Reports show the version of
+the golden set, which changes with any question, answer, passage or split.
 
 </details>
 
