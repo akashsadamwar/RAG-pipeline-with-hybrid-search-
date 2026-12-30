@@ -168,7 +168,7 @@ From: [critical-systems](https://handbook.gitlab.com/handbook/security/security-
 
 It depends on the country. The UK, Ireland and the Netherlands have bike-to-work schemes that save tax on a bicycle.
 
-From: [ltd-benefits-uk](https://handbook.gitlab.com/handbook/total-rewards/benefits/general-and-entity-benefits/ltd-benefits-uk/)
+From: [ltd-benefits-uk](https://handbook.gitlab.com/handbook/total-rewards/benefits/general-and-entity-benefits/ltd-benefits-uk/), [gitlab-ireland-ltd](https://handbook.gitlab.com/handbook/total-rewards/benefits/general-and-entity-benefits/gitlab-ireland-ltd/), [bv-benefits-netherlands](https://handbook.gitlab.com/handbook/total-rewards/benefits/general-and-entity-benefits/bv-benefits-netherlands/)
 
 </details>
 
